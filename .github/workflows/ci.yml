@@ -1,0 +1,65 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.10', '3.14']
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -s tests -v
+
+  build:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Package assemblers and check example
+        run: |
+          mkdir -p build dist
+          cp -r hackasm build/
+          python -m zipapp build -m hackasm.functional:main -o dist/hackasm-functional.pyz
+          python -m zipapp build -m hackasm.oop:main -o dist/hackasm-oop.pyz
+          python dist/hackasm-functional.pyz examples/sum.asm -o dist/sum.hack
+          python dist/hackasm-oop.pyz examples/sum.asm -o build/sum-oop.hack
+          diff -u tests/sum.expected dist/sum.hack
+          diff -u dist/sum.hack build/sum-oop.hack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hack-assemblers
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: hack-assemblers
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" hackasm-functional.pyz hackasm-oop.pyz sum.hack \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
